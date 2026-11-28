@@ -5,7 +5,7 @@ from src.data_extractor import NASA_DONKI_Extractor_Pipeline
 from src.transform_data import TransformDataPipeline
 from config.settings import API_KEY, BRONZE_DATA_DIR, SILVER_DATA_DIR
 
-start_date = date(2020, 1, 1)
+start_date = date(2016, 1, 1)
 end_date = date(2026, 11, 26)
 
 DataExtractor = NASA_DONKI_Extractor_Pipeline(API_KEY)
@@ -34,4 +34,4 @@ if __name__ == "__main__":
             output_dir=BRONZE_DATA_DIR
         )
 
-    TransformData.run_pipeline_CMEAnalysis()
+    #TransformData.run_pipeline_CMEAnalysis()
