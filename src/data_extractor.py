@@ -11,7 +11,7 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-class NASA_DONKI_Extractor_Pipeline:
+class NASA_DONKI_extractor_pipeline:
 
     DEFAULT_ENDPOINTS = [
         "CME", "CMEAnalysis", "GST", "IPS",

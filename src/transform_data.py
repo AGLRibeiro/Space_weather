@@ -1,5 +1,6 @@
-import pandas as pd
 import logging
+import hashlib
+import pandas as pd
 from pathlib import Path
 
 logging.basicConfig(
@@ -7,13 +8,13 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-class CmeAnalysisTransformer:
+class Cme_analysis_transformer:
 
     def __init__(
             self,
             input_dir: Path | str,
             output_dir: Path | str
-            ) -> None:
+    ) -> None:
 
         self.data = pd.DataFrame()
         self.input_dir = Path(input_dir)
@@ -22,7 +23,7 @@ class CmeAnalysisTransformer:
     def _read_data(
             self,
             file_name: str
-            ) -> None:
+    ) -> None:
 
         logging.info("Lendo dados.")
 
@@ -34,7 +35,7 @@ class CmeAnalysisTransformer:
             self,
             file_name: str,
             data: pd.DataFrame | None = None
-            ) -> None:
+    ) -> None:
 
         if data is None:
             data = self.data
@@ -52,7 +53,7 @@ class CmeAnalysisTransformer:
     def _drop_data(
             self,
             columns_names: list[str]
-            ) -> None:
+    ) -> None:
 
         logging.info(f"Removendo colunas {columns_names}")
 
@@ -102,7 +103,7 @@ class CmeAnalysisTransformer:
     def _rename_columns(
             self, 
             columns_names: dict[str, str]
-            ) -> None:
+    ) -> None:
 
         logging.info(f"Renomeando as solunas {columns_names.keys()} para {columns_names.values()}.")
         self.data = self.data.rename(columns=columns_names)
@@ -111,7 +112,8 @@ class CmeAnalysisTransformer:
     def _validate_data(
             self,
             conditions: dict[str, list[bool]]
-            ) -> None:
+    ) -> None:
+
         logging.info("Verificando a validade dos valores.")
 
         for column in conditions.keys():
@@ -128,6 +130,7 @@ class CmeAnalysisTransformer:
                 logging.error(f"A aplicação do filtro para a coluna {column} apresentou o erro: {e}.")
 
     def _normalize_string_columns(self) -> None:
+
         logging.info(f"Formatando colunas de textos.")
 
         columns = self.data.select_dtypes(
@@ -153,46 +156,168 @@ class CmeAnalysisTransformer:
 
         logging.info(f"Colunas {columns} padronizadas.")
 
+    def _create_ids(
+            self,
+            id_columns = list[str]
+    ) -> None:
         
+        logging.info("Criando colunas de 'id' e 'event_id'.")
+
+        self.data["event_id"] = pd.factorize(
+            pd.MultiIndex.from_frame(self.data[id_columns])
+        )[0] + 1
+
+        self.data["id"] = range(1, len(self.data) + 1)
+
+        logging.info("Colunas de ids criadas.")
+
+    def save_star_schema(
+            self
+    ) -> None:
+
+        logging.info("Salvando eventos distintos.")
+
+        analytics_columns = [
+            "time21_5", 
+            "latitude", 
+            "longitude", 
+            "half_angle", 
+            "speed", 
+            "cme_type", 
+            "speed_measured_at_height", 
+            "associated_cme_id",
+            "associated_cme_start_time", 
+            "feature_code"
+        ]
+
+        self._create_ids(id_columns = analytics_columns)
+
+        mask_not_distinct = self.data[analytics_columns].duplicated()
+        mask_distinct = ~mask_not_distinct
+
+        events_columns = [
+            "event_id",
+            "associated_cme_id",
+            "associated_cme_start_time"
+        ]
+
+        physical_columns = [
+            "event_id",
+            "time21_5",
+            "latitude",
+            "longitude",
+            "half_angle",
+            "speed",
+            "speed_measured_at_height"
+        ]
+
+        metadata_columns = [
+            "event_id",
+            "measurement_technique",
+            "image_type",
+            "note",
+            "link",
+            "submission_time"
+        ]
+
+        morfological_columns = [
+            "event_id",
+            "cme_type",
+            "feature_code"
+        ]
+
+        annotations_columns = [
+            "id",
+            "event_id",
+            "catalog",
+            "data_level",
+            "version_id"
+        ]
+
+        annotations_data = self.data[annotations_columns]
+
+        distinct_events_data = self.data.loc[mask_distinct, events_columns]
+        distinct_physical_data = self.data.loc[mask_distinct, physical_columns]
+        distinct_metadata = self.data.loc[mask_distinct, metadata_columns]
+        distinct_morfological_data = self.data.loc[mask_distinct, morfological_columns]
+
+        self._save_silver_data(
+            data=distinct_events_data,
+            file_name="CME_Events"
+        )
+
+        self._save_silver_data(
+            data=distinct_physical_data,
+            file_name="CME_Physical"
+        )
+
+        self._save_silver_data(
+            data=distinct_metadata,
+            file_name="CME_Metadata"
+        )
+
+        self._save_silver_data(
+            data=annotations_data,
+            file_name="CME_Annotations"
+        )
+
+        self._save_silver_data(
+            data=distinct_morfological_data,
+            file_name="CME_Morfological"
+        )
+
+
     def run_pipeline_CMEAnalysis(self) -> None:
 
         logging.info("Executando transformações nos dados de CME")
         self._read_data("CMEAnalysis")
 
         columns_names_to_drop = [
-            "catalog", 
             "isMostAccurate", 
-            "dataLevel", 
             "tilt", 
-            "minorHalfWidth", 
-            "versionId"
-            ]
+            "minorHalfWidth"
+        ]
 
         columns_to_rename = {
-                    "type": "CMEType"
-                }
+            "halfAngle": "half_angle",
+            "type": "cme_type",
+            "speedMeasuredAtHeight": "speed_measured_at_height",
+            "associatedCMEID": "associated_cme_id",
+            "associatedCMEstartTime": "associated_cme_start_time",
+            "featureCode": "feature_code",
+            "dataLevel": "data_level",
+            "associatedCMELink": "associated_cme_link",
+            "measurementTechnique": "measurement_technique",
+            "imageType": "image_type",
+            "SubmissionTime": "submission_time",
+            "versionId": "version_id"
+        }
         
         columns_to_normalize_datetime = [
             "time21_5", 
-            "submissionTime"
-            ]
+            "submission_time"
+        ]
+
+        TZ_SP = "America/Sao_Paulo"
 
         schema_df = {
-                    "latitude": "float64",
-                    "longitude": "float64",
-                    "halfAngle": "float64",
-                    "speed": "float64",
-                    "CMEType": "string",
-                    "speedMeasuredAtHeight": "float64",
-                    "associatedCMEID": "string",
-                    "associatedCMEstartTime": "string",
-                    "featureCode": "string",
-                    "associatedCMELink": "string",
-                    "measurementTechnique": "string",
-                    "imageType": "string",
-                    "note": "string",
-                    "link": "string"
-                }
+            "time21_5": pd.DatetimeTZDtype(unit="us", tz=TZ_SP),
+            "latitude": "float64",
+            "longitude": "float64",
+            "half_angle": "float64",
+            "speed": "float64",
+            "cme_type": "string",
+            "speed_measured_at_height": "float64",
+            "associated_cme_id": "string",
+            "associated_cme_start_time": pd.DatetimeTZDtype(unit="us", tz=TZ_SP),
+            "feature_code": "string",
+            "associated_cme_link": "string",
+            "measurement_technique": "string",
+            "image_type": "string",
+            "note": "string",
+            "link": "string",
+            "submission_time": pd.DatetimeTZDtype(unit="us", tz=TZ_SP)
+        }
 
         self._drop_data(columns_names=columns_names_to_drop)
         self._rename_columns(columns_names=columns_to_rename)
@@ -210,41 +335,9 @@ class CmeAnalysisTransformer:
                         & (self.data["longitude"] <= 180)
                     ),
                     "speed": self.data["speed"] >= 0,
-                    "speedMeasuredAtHeight": self.data["speedMeasuredAtHeitght"] >= 0
+                    "speed_measured_at_height": self.data["speed_measured_at_height"] >= 0
                 }
         
         self._validate_data(conditions=valide_data)
 
-        analytics_columns = [
-            "time21_5", 
-            "latitude", 
-            "longitude",
-            "halfAngle", 
-            "speed", 
-            "type", 
-            "speedMeasuredAtHeight",
-            "featureCode"
-            ]
-
-        notes_columns = [
-            "associatedCMEID", 
-            "associatedCMEstartTime", 
-            "measurementTechnique", 
-            "imageType",
-            "note", 
-            "link", 
-            "submissionTime"
-            ]
-        
-        AnaliticsData = self.data[analytics_columns].copy()
-        NotesData = self.data[notes_columns].copy()
-
-        self._save_silver_data(
-            data=AnaliticsData,
-            file_name="CMEAnalysis"
-            )
-
-        self._save_silver_data(
-            data=NotesData,
-            file_name="CMEAnalysisNotes"
-        )
+        self.save_star_schema()
