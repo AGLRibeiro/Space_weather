@@ -17,12 +17,19 @@ PATH_API = os.getenv("PATH_API")
 
 BRONZE_DATA_DIR = BASE_DIR / "data" / "bronze"
 SILVER_DATA_DIR = BASE_DIR / "data" / "silver"
+GOLD_DATA_DIR = BASE_DIR / "data" / "gold"
 
-ENVS_KEYS = {
+SQL_DIR = BASE_DIR / "sql"
+
+PATHS_AND_KEYS = {
     "API_KEY": API_KEY,
     "USER": USER,
     "PASSWORD": PASSWORD,
     "HOST": HOST,
     "PORT": PORT,
-    "PATH_API": PATH_API
+    "PATH_API": PATH_API,
+    "BRONZE_DATA_DIR": BRONZE_DATA_DIR,
+    "SILVER_DATA_DIR": SILVER_DATA_DIR,
+    "GOLD_DATA_DIR": GOLD_DATA_DIR,
+    "SQL_DIR": SQL_DIR
 }

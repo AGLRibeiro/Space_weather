@@ -37,6 +37,28 @@ class Warehouse_loader:
 
         logging.info("Instância criada.")
 
+    def _create_self_engine(self) -> None:
+
+        logging.info("Verificando se existe instância da engine.")
+
+        if not self.engine:
+            self.engine = create_engine(
+                                f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.database}"
+                            )
+
+        logging.info("Engine existe.")
+
+    def close_engine(self) -> None:
+
+        logging.info("Encerrando engine.")
+
+        if self.engine:
+            self.engine.dispose()
+
+        logging.info("Engine descartada.")
+
+
+
     def _load_data_to_postgres(
             self,
             table_name: str,
@@ -74,6 +96,8 @@ class Warehouse_loader:
 
         logging.info("Iniciando pipeline de carregamento.")
 
+        self._create_self_engine()
+
         for table in tables_names:
             logging.info(f"Iniciando carregamento de dados na tabela {table}.")
 
@@ -85,6 +109,6 @@ class Warehouse_loader:
                 table_name=table
             )
 
-        self.engine.dispose()
+        self.close_engine()
 
         logging.info("Pipeline de carregamento concluído com sucesso.")

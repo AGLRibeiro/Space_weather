@@ -145,7 +145,11 @@ class Cme_analysis_transformer:
                     .str.strip()
                     .str.replace(r"\s+", " ", regex=True)
                     .replace("", pd.NA)
-                    .replace("null", pd.NA)
+                )
+
+                self.data[column] = self.data[column].mask(
+                    self.data[column].str.lower().eq("null"),
+                    pd.NA
                 )
 
             except (ValueError, TypeError, AttributeError):
@@ -195,10 +199,10 @@ class Cme_analysis_transformer:
         mask_not_distinct = self.data[analytics_columns].duplicated()
         mask_distinct = ~mask_not_distinct
 
-        events_columns = [
+        event_columns = [
             "event_id",
             "associated_cme_id",
-            "associated_cme_start_time"
+            "associated_cme_start_time",
         ]
 
         physical_columns = [
@@ -236,7 +240,7 @@ class Cme_analysis_transformer:
 
         annotations_data = self.data[annotations_columns]
 
-        distinct_events_data = self.data.loc[mask_distinct, events_columns]
+        distinct_events_data = self.data.loc[mask_distinct, event_columns]
         distinct_physical_data = self.data.loc[mask_distinct, physical_columns]
         distinct_metadata = self.data.loc[mask_distinct, metadata_columns]
         distinct_morfological_data = self.data.loc[mask_distinct, morfological_columns]
@@ -265,6 +269,8 @@ class Cme_analysis_transformer:
             data=distinct_morfological_data,
             file_name="CME_Morfological"
         )
+
+        logging.info("star schema criado.")
 
 
     def run_pipeline_CMEAnalysis(self) -> None:
@@ -301,6 +307,7 @@ class Cme_analysis_transformer:
         TZ_SP = "America/Sao_Paulo"
 
         schema_df = {
+            "catalog": "string",
             "time21_5": pd.DatetimeTZDtype(unit="us", tz=TZ_SP),
             "latitude": "float64",
             "longitude": "float64",
@@ -311,12 +318,14 @@ class Cme_analysis_transformer:
             "associated_cme_id": "string",
             "associated_cme_start_time": pd.DatetimeTZDtype(unit="us", tz=TZ_SP),
             "feature_code": "string",
+            "data_level": "int64",
             "associated_cme_link": "string",
             "measurement_technique": "string",
             "image_type": "string",
             "note": "string",
             "link": "string",
-            "submission_time": pd.DatetimeTZDtype(unit="us", tz=TZ_SP)
+            "submission_time": pd.DatetimeTZDtype(unit="us", tz=TZ_SP),
+            "version_id": "int64"
         }
 
         self._drop_data(columns_names=columns_names_to_drop)
@@ -341,3 +350,5 @@ class Cme_analysis_transformer:
         self._validate_data(conditions=valide_data)
 
         self.save_star_schema()
+
+        logging.info("Pipeline de transoformação de dados bronze para gold concluído.")
