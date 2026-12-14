@@ -1,14 +1,14 @@
 import logging
 import pandas as pd
 from pathlib import Path
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, URL, text
 
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-class Warehouse_loader:
+class Warehouse:
 
     def __init__(
             self,
@@ -17,7 +17,7 @@ class Warehouse_loader:
             host: str,
             port: str,
             database: str,
-            schema: str = "space_weather"
+            schema: str
     ) -> None:
 
         logging.info("Criando instância do carregador de dados.")
@@ -31,13 +31,20 @@ class Warehouse_loader:
 
         self.data = pd.DataFrame()
 
-        self.engine = create_engine(
-                    f"postgresql+psycopg2://{self.user}:{self.password}@{self.host}:{self.port}/{self.database}"
-                )
+        connection_url = URL.create(
+            drivername="postgresql+psycopg",
+            username=self.user,
+            password=self.password,
+            host=self.host,
+            port=int(self.port),
+            database=self.database
+        )
+
+        self.engine = create_engine(connection_url)
 
         logging.info("Instância criada.")
 
-    def _create_self_engine(self) -> None:
+    def create_self_engine(self) -> None:
 
         logging.info("Verificando se existe instância da engine.")
 
@@ -71,7 +78,7 @@ class Warehouse_loader:
             name=table_name,
             schema=self.schema,
             con=self.engine,
-            if_exists=if_exists,
+            if_exists="append",
             index=False
         )
 
@@ -96,19 +103,26 @@ class Warehouse_loader:
 
         logging.info("Iniciando pipeline de carregamento.")
 
-        self._create_self_engine()
-
         for table in tables_names:
             logging.info(f"Iniciando carregamento de dados na tabela {table}.")
 
             file_path = Path(input_dir) / f"{table}.parquet"
 
-            self.read_data_from_parquet(file_path)
+            self._read_data_from_parquet(file_path)
 
-            self.load_data_to_postgres(
+            self._load_data_to_postgres(
                 table_name=table
             )
 
-        self.close_engine()
-
         logging.info("Pipeline de carregamento concluído com sucesso.")
+
+    def execute(
+            self,
+            query: str) -> None:
+
+        logging.info("Executando a query.")
+        
+        with self.engine.begin() as conn:
+            conn.execute(text(query))
+
+        logging.info("Query executada com sucesso.")

@@ -188,8 +188,7 @@ class Cme_analysis_transformer:
             "half_angle", 
             "speed", 
             "cme_type", 
-            "speed_measured_at_height", 
-            "associated_cme_id",
+            "speed_measured_at_height",
             "associated_cme_start_time", 
             "feature_code"
         ]
@@ -217,6 +216,7 @@ class Cme_analysis_transformer:
 
         metadata_columns = [
             "event_id",
+            "associated_cme_link",
             "measurement_technique",
             "image_type",
             "note",
@@ -224,7 +224,7 @@ class Cme_analysis_transformer:
             "submission_time"
         ]
 
-        morfological_columns = [
+        morphological_columns = [
             "event_id",
             "cme_type",
             "feature_code"
@@ -233,7 +233,7 @@ class Cme_analysis_transformer:
         annotations_columns = [
             "id",
             "event_id",
-            "catalog",
+            "catalog_id",
             "data_level",
             "version_id"
         ]
@@ -243,31 +243,31 @@ class Cme_analysis_transformer:
         distinct_events_data = self.data.loc[mask_distinct, event_columns]
         distinct_physical_data = self.data.loc[mask_distinct, physical_columns]
         distinct_metadata = self.data.loc[mask_distinct, metadata_columns]
-        distinct_morfological_data = self.data.loc[mask_distinct, morfological_columns]
+        distinct_morphological_data = self.data.loc[mask_distinct, morphological_columns]
 
         self._save_silver_data(
             data=distinct_events_data,
-            file_name="CME_Events"
+            file_name="cme_events"
         )
 
         self._save_silver_data(
             data=distinct_physical_data,
-            file_name="CME_Physical"
+            file_name="cme_physical"
         )
 
         self._save_silver_data(
             data=distinct_metadata,
-            file_name="CME_Metadata"
+            file_name="cme_metadata"
         )
 
         self._save_silver_data(
             data=annotations_data,
-            file_name="CME_Annotations"
+            file_name="cme_annotations"
         )
 
         self._save_silver_data(
-            data=distinct_morfological_data,
-            file_name="CME_Morfological"
+            data=distinct_morphological_data,
+            file_name="cme_morphological"
         )
 
         logging.info("star schema criado.")
@@ -276,7 +276,7 @@ class Cme_analysis_transformer:
     def run_pipeline_CMEAnalysis(self) -> None:
 
         logging.info("Executando transformações nos dados de CME")
-        self._read_data("CMEAnalysis")
+        self._read_data("cmeanalysis")
 
         columns_names_to_drop = [
             "isMostAccurate", 
@@ -285,29 +285,32 @@ class Cme_analysis_transformer:
         ]
 
         columns_to_rename = {
+            "catalog": "catalog_id",
             "halfAngle": "half_angle",
             "type": "cme_type",
             "speedMeasuredAtHeight": "speed_measured_at_height",
             "associatedCMEID": "associated_cme_id",
             "associatedCMEstartTime": "associated_cme_start_time",
+            "associatedCMELink": "associated_cme_link",
             "featureCode": "feature_code",
             "dataLevel": "data_level",
             "associatedCMELink": "associated_cme_link",
             "measurementTechnique": "measurement_technique",
             "imageType": "image_type",
-            "SubmissionTime": "submission_time",
+            "submissionTime": "submission_time",
             "versionId": "version_id"
         }
         
         columns_to_normalize_datetime = [
-            "time21_5", 
+            "time21_5",
+            "associated_cme_start_time",
             "submission_time"
         ]
 
         TZ_SP = "America/Sao_Paulo"
 
         schema_df = {
-            "catalog": "string",
+            "catalog_id": "string",
             "time21_5": pd.DatetimeTZDtype(unit="us", tz=TZ_SP),
             "latitude": "float64",
             "longitude": "float64",
@@ -317,6 +320,7 @@ class Cme_analysis_transformer:
             "speed_measured_at_height": "float64",
             "associated_cme_id": "string",
             "associated_cme_start_time": pd.DatetimeTZDtype(unit="us", tz=TZ_SP),
+            "assiciated_cme_link": "string",
             "feature_code": "string",
             "data_level": "int64",
             "associated_cme_link": "string",
@@ -351,4 +355,4 @@ class Cme_analysis_transformer:
 
         self.save_star_schema()
 
-        logging.info("Pipeline de transoformação de dados bronze para gold concluído.")
+        logging.info("Pipeline de transformação de dados bronze para gold concluído.")

@@ -13,11 +13,6 @@ logging.basicConfig(
 
 class NASA_DONKI_extractor_pipeline:
 
-    DEFAULT_ENDPOINTS = [
-        "CME", "CMEAnalysis", "GST", "IPS",
-        "FLR", "SEP", "MPC", "RBE", "HSS"
-    ]
-
     def __init__(
             self,
             api_key: str,
@@ -182,7 +177,9 @@ class NASA_DONKI_extractor_pipeline:
 
         for endpoint, data in self.data.items():
 
-            output_path = dir / f"{endpoint}_data.json"
+            name = endpoint.lower()
+
+            output_path = dir / f"{name}_data.json"
 
             if data:
                 with output_path.open("w", encoding="utf-8") as f:
