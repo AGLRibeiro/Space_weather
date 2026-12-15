@@ -1,5 +1,4 @@
 import time
-import pandas as pd
 import requests
 import logging
 import json
@@ -12,19 +11,25 @@ logging.basicConfig(
 )
 
 class NASA_DONKI_extractor_pipeline:
+    """Extrator de eventos da API NASA DONKI para persistência na camada Bronze."""
 
     def __init__(
             self,
             api_key: str,
-            chunk_size: int = 60,   # O limite permitido pela API
+            chunk_size: int = 60,   # Limite prático de janela temporal adotado para a API DONKI
             max_attempt: int = 5,
             retry_delay: float = 1.0
         ) -> None:
-
+        """Inicializa o extrator validando credenciais e parâmetros de paginação e retry."""
         logging.info("Criando instância do extrator de dados.")
 
+        # Falha cedo se parâmetros críticos forem inválidos para evitar execuções parciais
         if not api_key or not api_key.strip():
             raise ValueError("api_key inválida ou vazia.")
+        if chunk_size < 1:
+            raise ValueError("chunk_size deve ser maior ou igual a 1.")
+        if max_attempt < 1:
+            raise ValueError("max_attempt deve ser maior ou igual a 1.")
                                 
         self.api_key = api_key.strip()
 
@@ -32,123 +37,136 @@ class NASA_DONKI_extractor_pipeline:
         self.retry_delay = retry_delay
         self.max_attempt = max_attempt
 
-        self.data = {}
-        self.base_url = ''
-        self.endpoints = []
+        self.data: dict = {}
+        self.base_url: str  = ""
+        self.endpoints: list[str] = []
 
+        # Reutiliza conexões TCP entre chunks e endpoints durante a execução
         self.session = requests.Session()
 
-        logging.info("Instância criada.")
+        logging.info(f"Instância do extrator DONKI inicializada.")
 
     def _fetch_donki_range(
             self, 
             endpoint: str, 
-            start_date: date, 
-            end_date: date
+            chunk_start: date, 
+            chunk_end: date
         ) -> list[dict] | None:
-
-        logging.info(f"Iniciando consulta dos dados de {endpoint} para {start_date}..{end_date}.")
-
+        """Consulta um intervalo de datas do endpoint com retry para falhas transitórias."""
         url = f"{self.base_url}/{endpoint}"
+
+        logging.debug(f"Requisitando {url} para {chunk_start}..{chunk_end}")
         
         params = {
-            "startDate": start_date.strftime("%Y-%m-%d"),
-            "endDate": end_date.strftime("%Y-%m-%d"),
+            "startDate": chunk_start.strftime("%Y-%m-%d"),
+            "endDate": chunk_end.strftime("%Y-%m-%d"),
             "api_key": self.api_key
         }
 
-        try:
-            response = self.session.get(
-                url, 
-                params=params,
-                timeout=30
-                )
-            
-            if response.status_code == 404:
-                logging.warning(f"Aviso: endpoint '{endpoint}' não encontrado para {start_date}..{end_date}.")
-                return None
-            
-            response.raise_for_status()
+        for attempt in range(1, self.max_attempt + 1):
+            try:
+                response = self.session.get(
+                    url, 
+                    params=params,
+                    timeout=30
+                    )
+                # Em algumas rotas/janelas sem ocorrências, o 404 equivale à ausência de eventos
+                if response.status_code == 404:
+                    logging.warning(f"Endpoint '{endpoint}' retornou 404 para {chunk_start}..{chunk_end}; tratando como sem dados no intervalo.")
+                    return None
 
-            data = response.json()
+                response.raise_for_status()
 
-            logging.info("Consulta realizada com sucesso para '%s.", endpoint)
-            return data
-        
-        except requests.exceptions.Timeout:
-            logging.exception(f"Timeout na requisição.")
-            raise
+                data = response.json()
+                logging.info(f"Consulta realizada com sucesso para '{endpoint}'.")
+                return data
 
-        except requests.exceptions.JSONDecodeError:
-            logging.exception("Resposta Json inválida do endpoint '%s.", endpoint)
-            raise
+            except requests.exceptions.HTTPError as e:
+                status = e.response.status_code if e.response is not None else None
+                retryable_codes = [429, 502, 503, 504]
 
-        except requests.exceptions.RequestException as e:
-            logging.exception(f"Erro: {e}")
-            raise
+                # Erros 4xx/5xx fora da lista (ex.: 401/403 de autenticação) não devem gastar retry
+                if status not in retryable_codes:
+                    logging.exception(
+                        f"Falha na requisição do endpoint '{endpoint}' ('{chunk_start}..{chunk_end}')."
+                    )
+                    raise
+
+                if attempt == self.max_attempt:
+                    logging.error(
+                        f"Falha definitiva no endpoint '{endpoint}' ({chunk_start}..{chunk_end}) após {attempt} tentativa(s)."
+                    )
+                    raise
+
+            except requests.exceptions.Timeout:
+                if attempt == self.max_attempt:
+                    logging.error(
+                        f"Falha definitiva no endpoint '{endpoint}' ({chunk_start}..{chunk_end}) após {attempt} tentativa(s)."
+                    )
+                    raise
+
+            except requests.exceptions.JSONDecodeError:
+                logging.exception(f"JSON inválido retornado pelo endpoint '{endpoint}'.")
+                raise
+
+            except requests.exceptions.RequestException as e:
+                logging.exception(f"Falha na requisição do endpoint '{endpoint}' ('{chunk_start}..{chunk_end}).")
+                raise
+
+            # Backoff exponencial para reduzir contenção em rate limit (429) ou instabilidade (5xx/timeout)
+            sleep_for = self.retry_delay * (2 ** (attempt - 1))
+            logging.warning(
+                f"Tentativa {attempt}/{self.max_attempt} falhou para '{endpoint}' "
+                f"({chunk_start}..{chunk_end}). Aguardando {sleep_for:.2f} antes de tentar novamente."
+            )
+            time.sleep(sleep_for)
 
     def _collect_history(
             self, 
             endpoint: str, 
             start_date: date, 
             end_date: date
-        ) -> pd.DataFrame:
-
+        ) -> list[dict] | None:
+        """Fatía o período total em janelas de chunk_size dias e consolida os registros do endpoint."""
         logging.info(f"Iniciando coleta dos dados do {endpoint} para {start_date} até {end_date}.")
 
         records = []
 
         current_date = start_date
-        attempt = 1
-        wait_time = self.retry_delay
 
-        while (current_date <= end_date) and (attempt < self.max_attempt):
-                
+        while current_date <= end_date:
+            # Garante que o último chunk não ultrapasse end_date
             chunk_end = min(
                 current_date + timedelta(days=self.chunk_size - 1), 
                 end_date
                 )
 
-            try:
-                data = self._fetch_donki_range(
-                    endpoint, current_date, chunk_end
-                    )
+            chunck_data = self._fetch_donki_range(
+                endpoint, current_date, chunk_end
+                )
 
-                if data is not None:
-                    records.extend(data)
+            if chunck_data is not None:
+                records.extend(chunck_data)
                     
-                current_date = chunk_end + timedelta(days=1)
-                attempt = 1
+            current_date = chunk_end + timedelta(days=1)
 
-            except requests.exceptions.Timeout:
-                logging.warning(f"Timeout! Aguardando {wait_time}")
-                time.sleep(wait_time)
-                wait_time = wait_time * (2 ** (attempt - 1))
-                attempt += 1
-
-        if records:
-            logging.info("Dados coletados!")
-            return records
-        else:
-            logging.info("Sem dados no intervalo.")
-            return None
+        
+        logging.info(f"Coleta de '{endpoint}' finalizada: {len(records)} registro(s).")
+        return records
 
     def _collect_data(
             self,
             start_date: date,
             end_date: date,
-        ) -> dict[str, pd.DataFrame]:
-
+        ) -> dict[str, list[dict]]:
+        """Executa a coleta histórica para todos os endpoints configurados."""
         logging.info(f"Iniciando coleta dos dados para os endpoints {self.endpoints}.")
 
         if start_date > end_date:
-            logging.error(f"Erro: Data inicial ({start_date}) é posterior à data final ({end_date}).")
-            raise ValueError(
-                "start_date deve ser anterior ou igual a end_date."
-                )
+            raise ValueError(f"start_date ({start_date}) não pode ser posterior a end_date ({end_date}).")
         else:
             self.data = {}
-            empty_data = []
+            empty_endpoints = []
 
             for endpoint in self.endpoints:
 
@@ -156,39 +174,39 @@ class NASA_DONKI_extractor_pipeline:
                     endpoint, start_date, end_date
                     )
 
-                if dados is not None:
+                if dados:
                     self.data[endpoint] = dados
                 else:
-                    empty_data.append(endpoint)
+                    empty_endpoints.append(endpoint)
 
-            if not empty_data:
-                logging.info("Todos os dados coletados")
+            if not empty_endpoints:
+                logging.info(f"Todos os {len(self.endpoints)} endpoint(s) retornaram registros.")
             else:
-                logging.warning("%s vazio", empty_data)
+                logging.warning(f"Endpoints sem registros no período: {empty_endpoints}.")
 
             return self.data
     
     def _save_bronze_data(
             self,
-            dir: Path
+            output_dir: Path
             ) -> None:
+        """Persiste o payload bruto em JSON na camada Bronze sem alterar a estrutura original da API."""
+        logging.info(f"Salvando dados na camada Bronze em '{output_dir}'.")
 
-        logging.info("Salvando dados da camada bronze")
+        for endpoint, records in self.data.items():
 
-        for endpoint, data in self.data.items():
+            file_name = endpoint.lower()
 
-            name = endpoint.lower()
+            output_path = output_dir / f"{file_name}_data.json"
 
-            output_path = dir / f"{name}_data.json"
-
-            if data:
+            if records:
                 with output_path.open("w", encoding="utf-8") as f:
-                    json.dump(data, f, indent=4, ensure_ascii=False)
+                    json.dump(records, f, indent=4, ensure_ascii=False)
 
-                logging.info("Arquivo salvo: %s", output_path)
+                logging.info(f"Arquivo Bronze salvo: {output_path} ({len(records)} registro(s)).")
 
             else: 
-                logging.warning("%s vazio.", endpoint)
+                logging.warning(f"Endpoint '{endpoint}' sem registros; arquivo não gravado ({output_path}).")
 
     def run(
             self,
@@ -198,8 +216,8 @@ class NASA_DONKI_extractor_pipeline:
             end_date: date,
             output_dir: str
             ) -> None:
-        
-        logging.info(f"Iniciando extração de dados para {endpoints}.")
+        """Orquestra a extração e a gravação dos arquivos da camada Bronze."""
+        logging.info(f"Iniciando pipeline DONKI para endpoints={endpoints} ({start_date}..{end_date}).")
 
         self.base_url = base_url
         self.endpoints = endpoints
@@ -212,6 +230,6 @@ class NASA_DONKI_extractor_pipeline:
         target_dir = Path(output_dir)
         target_dir.mkdir(parents = True, exist_ok=True)
 
-        self._save_bronze_data(dir=target_dir)
+        self._save_bronze_data(output_dir=target_dir)
 
-        logging.info(f"Extração dos dados de {endpoints} concluidos.")
+        logging.info("Pipeline DONKI concluído com sucesso.")
