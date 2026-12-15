@@ -1,3 +1,5 @@
+DROP SCHEMA IF EXISTS space_weather CASCADE;
+
 CREATE SCHEMA IF NOT EXISTS space_weather;
 
 CREATE TABLE IF NOT EXISTS space_weather.cme_events (
