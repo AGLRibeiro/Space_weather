@@ -45,7 +45,9 @@ if __name__ == "__main__":
 
     with open(sql_create_tables_dir, "r", encoding="utf-8") as f:
         create_tables_query = f.read()
- 
+
+    Wr.execute(query="""DROP SCHEMA IF EXISTS space_weather CASCADE;""")
+    
     Wr.execute(query=create_tables_query)
 
     # Carregar funciona para qualquer tabela do banco de dados, basta adaptar o nome da tabela e o schema

@@ -339,17 +339,21 @@ class Cme_analysis_transformer:
         self._enforce_dataframe_schema(schema=schema_df)
 
         valide_data = {
-                    "latitude": (
-                        (self.data["latitude"] >= -90)
-                        & (self.data["latitude"] <= 90)
-                    ),
-                    "longitude": (
-                        (self.data["longitude"] >= -180)
-                        & (self.data["longitude"] <= 180)
-                    ),
-                    "speed": self.data["speed"] >= 0,
-                    "speed_measured_at_height": self.data["speed_measured_at_height"] >= 0
-                }
+            "latitude": (
+                (self.data["latitude"] >= -90)
+                & (self.data["latitude"] <= 90)
+            ),
+            "longitude": (
+                (self.data["longitude"] >= -180)
+                & (self.data["longitude"] <= 180)
+            ),
+            "half_angle": (
+                (self.data["half_angle"] >= 0)
+                & (self.data["half_angle"] <= 180)
+            ),
+            "speed": self.data["speed"] >= 0,
+            "speed_measured_at_height": self.data["speed_measured_at_height"] >= 0
+        }
         
         self._validate_data(conditions=valide_data)
 
