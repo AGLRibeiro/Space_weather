@@ -10,7 +10,8 @@ logging.basicConfig(
     format="%(asctime)s - %(levelname)s - %(message)s"
 )
 
-class NASA_DONKI_extractor_pipeline:
+
+class NasaDonkiExtractor:
     """Extrator de eventos da API NASA DONKI para persistência na camada Bronze."""
 
     def __init__(
@@ -44,18 +45,13 @@ class NASA_DONKI_extractor_pipeline:
         # Reutiliza conexões TCP entre chunks e endpoints durante a execução
         self.session = requests.Session()
 
-        logging.info(f"Instância do extrator DONKI inicializada.")
+        logging.info("Instância do extrator DONKI inicializada.")
 
-    def _fetch_donki_range(
-            self, 
-            endpoint: str, 
-            chunk_start: date, 
-            chunk_end: date
-        ) -> list[dict] | None:
+    def _fetch_donki_range(self, endpoint: str, chunk_start: date, chunk_end: date) -> list[dict] | None:
         """Consulta um intervalo de datas do endpoint com retry para falhas transitórias."""
         url = f"{self.base_url}/{endpoint}"
 
-        logging.debug(f"Requisitando {url} para {chunk_start}..{chunk_end}")
+        logging.debug("Requisitando %s para %s..%s.", url, chunk_start, chunk_end)
         
         params = {
             "startDate": chunk_start.strftime("%Y-%m-%d"),
@@ -72,13 +68,18 @@ class NASA_DONKI_extractor_pipeline:
                     )
                 # Em algumas rotas/janelas sem ocorrências, o 404 equivale à ausência de eventos
                 if response.status_code == 404:
-                    logging.warning(f"Endpoint '{endpoint}' retornou 404 para {chunk_start}..{chunk_end}; tratando como sem dados no intervalo.")
+                    logging.warning(
+                        "Endpoint '%s' retornou 404 para %s..%s; tratando como sem dados no intervalo.",
+                        endpoint,
+                        chunk_start,
+                        chunk_end
+                    )
                     return None
 
                 response.raise_for_status()
 
                 data = response.json()
-                logging.info(f"Consulta realizada com sucesso para '{endpoint}'.")
+                logging.info("Consulta realizada com sucesso para '%s'.", endpoint)
                 return data
 
             except requests.exceptions.HTTPError as e:
@@ -87,48 +88,52 @@ class NASA_DONKI_extractor_pipeline:
 
                 # Erros 4xx/5xx fora da lista (ex.: 401/403 de autenticação) não devem gastar retry
                 if status not in retryable_codes:
-                    logging.exception(
-                        f"Falha na requisição do endpoint '{endpoint}' ('{chunk_start}..{chunk_end}')."
-                    )
+                    logging.exception("Falha na requisição do endpoint '%s' ('%s..%s').", endpoint, chunk_start, chunk_end)
                     raise
 
                 if attempt == self.max_attempt:
                     logging.error(
-                        f"Falha definitiva no endpoint '{endpoint}' ({chunk_start}..{chunk_end}) após {attempt} tentativa(s)."
+                        "Falha definitiva no endpoint '%s' (%s..%s) após {attempt} tentativa(s).", 
+                        endpoint, 
+                        chunk_start, 
+                        chunk_end
                     )
                     raise
 
             except requests.exceptions.Timeout:
                 if attempt == self.max_attempt:
                     logging.error(
-                        f"Falha definitiva no endpoint '{endpoint}' ({chunk_start}..{chunk_end}) após {attempt} tentativa(s)."
+                        "Falha definitiva no endpoint '%s' (%s..%s) após {attempt} tentativa(s).", 
+                        endpoint, 
+                        chunk_start, 
+                        chunk_end
                     )
                     raise
 
             except requests.exceptions.JSONDecodeError:
-                logging.exception(f"JSON inválido retornado pelo endpoint '{endpoint}'.")
+                logging.exception("JSON inválido retornado pelo endpoint '%s'.", endpoint)
                 raise
 
             except requests.exceptions.RequestException as e:
-                logging.exception(f"Falha na requisição do endpoint '{endpoint}' ('{chunk_start}..{chunk_end}).")
+                logging.exception("Falha na requisição do endpoint '%s' ('%s..%s).", endpoint, chunk_start, chunk_end)
                 raise
 
             # Backoff exponencial para reduzir contenção em rate limit (429) ou instabilidade (5xx/timeout)
             sleep_for = self.retry_delay * (2 ** (attempt - 1))
             logging.warning(
-                f"Tentativa {attempt}/{self.max_attempt} falhou para '{endpoint}' "
-                f"({chunk_start}..{chunk_end}). Aguardando {sleep_for:.2f} antes de tentar novamente."
+                "Tentativa %s/%s falhou para '%s' (%s..%s). Aguardando %s.2f antes de tentar novamente.",
+                attempt,
+                self.max_attempt,
+                endpoint,
+                chunk_start,
+                chunk_end,
+                sleep_for
             )
             time.sleep(sleep_for)
 
-    def _collect_history(
-            self, 
-            endpoint: str, 
-            start_date: date, 
-            end_date: date
-        ) -> list[dict] | None:
+    def _collect_history(self, endpoint: str, start_date: date, end_date: date) -> list[dict] | None:
         """Fatía o período total em janelas de chunk_size dias e consolida os registros do endpoint."""
-        logging.info(f"Iniciando coleta dos dados do {endpoint} para {start_date} até {end_date}.")
+        logging.info("Iniciando coleta dos dados do %s para %s até %s.", endpoint, start_date, end_date)
 
         records = []
 
@@ -139,31 +144,23 @@ class NASA_DONKI_extractor_pipeline:
             chunk_end = min(
                 current_date + timedelta(days=self.chunk_size - 1), 
                 end_date
-                )
-
-            chunck_data = self._fetch_donki_range(
-                endpoint, current_date, chunk_end
-                )
+            )
+            chunck_data = self._fetch_donki_range(endpoint, current_date, chunk_end)
 
             if chunck_data is not None:
                 records.extend(chunck_data)
                     
             current_date = chunk_end + timedelta(days=1)
-
         
-        logging.info(f"Coleta de '{endpoint}' finalizada: {len(records)} registro(s).")
+        logging.info("Coleta de '%s' finalizada: %s registro(s).", endpoint, len(records))
         return records
 
-    def _collect_data(
-            self,
-            start_date: date,
-            end_date: date,
-        ) -> dict[str, list[dict]]:
+    def _collect_data(self, start_date: date, end_date: date) -> dict[str, list[dict]]:
         """Executa a coleta histórica para todos os endpoints configurados."""
-        logging.info(f"Iniciando coleta dos dados para os endpoints {self.endpoints}.")
+        logging.info("Iniciando coleta dos dados para os endpoints %s.", self.endpoints)
 
         if start_date > end_date:
-            raise ValueError(f"start_date ({start_date}) não pode ser posterior a end_date ({end_date}).")
+            raise ValueError("start_date (%s) não pode ser posterior a end_date (%s).", start_date, end_date)
         else:
             self.data = {}
             empty_endpoints = []
@@ -180,33 +177,28 @@ class NASA_DONKI_extractor_pipeline:
                     empty_endpoints.append(endpoint)
 
             if not empty_endpoints:
-                logging.info(f"Todos os {len(self.endpoints)} endpoint(s) retornaram registros.")
+                logging.info("Todos os %s endpoint(s) retornaram registros.", len(self.endpoints))
             else:
-                logging.warning(f"Endpoints sem registros no período: {empty_endpoints}.")
+                logging.warning("Endpoints sem registros no período: %s.", empty_endpoints)
 
             return self.data
     
-    def _save_bronze_data(
-            self,
-            output_dir: Path
-            ) -> None:
+    def _save_bronze_data(self, output_dir: Path) -> None:
         """Persiste o payload bruto em JSON na camada Bronze sem alterar a estrutura original da API."""
-        logging.info(f"Salvando dados na camada Bronze em '{output_dir}'.")
+        logging.info("Salvando dados na camada Bronze em '%s'.", output_dir)
 
         for endpoint, records in self.data.items():
-
             file_name = endpoint.lower()
-
             output_path = output_dir / f"{file_name}_data.json"
 
             if records:
                 with output_path.open("w", encoding="utf-8") as f:
                     json.dump(records, f, indent=4, ensure_ascii=False)
 
-                logging.info(f"Arquivo Bronze salvo: {output_path} ({len(records)} registro(s)).")
+                logging.info("Arquivo Bronze salvo: %s (%s registro(s)).", output_path, len(records))
 
             else: 
-                logging.warning(f"Endpoint '{endpoint}' sem registros; arquivo não gravado ({output_path}).")
+                logging.warning("Endpoint '%s' sem registros; arquivo não gravado (%s).", endpoint, output_path)
 
     def run(
             self,
@@ -215,9 +207,9 @@ class NASA_DONKI_extractor_pipeline:
             start_date: date,
             end_date: date,
             output_dir: str
-            ) -> None:
+        ) -> None:
         """Orquestra a extração e a gravação dos arquivos da camada Bronze."""
-        logging.info(f"Iniciando pipeline DONKI para endpoints={endpoints} ({start_date}..{end_date}).")
+        logging.info("Iniciando pipeline DONKI para endpoints=%s (%s..%s).", endpoints, start_date, end_date)
 
         self.base_url = base_url
         self.endpoints = endpoints
